@@ -221,7 +221,6 @@ class Cosmos3NanoSimBimanualPipeline(Cosmos3OmniDiffusersPipeline):
     _SESSION_CAPACITY = 1
     clean_commit_mode: str = "batched"
     overlap_vae_decode: bool = True
-    _supports_preencode_mp4: ClassVar[bool] = True
     _decode_queue: CausalDecodeQueue | None = None
     _mp4_session: ChunkedVideoMP4Session | None = None
     _request_session_id: str | None = None
@@ -1252,7 +1251,7 @@ class Cosmos3NanoSimBimanualPipeline(Cosmos3OmniDiffusersPipeline):
         if not math.isfinite(fps) or fps <= 0:
             raise ARDiffusionRequestRejectedError(f"Cosmos3-Nano-Sim-Bimanual FPS must be positive, got {fps}.")
         preencode_mp4 = extra.get("preencode_mp4")
-        if preencode_mp4 is None or not self._supports_preencode_mp4:
+        if preencode_mp4 is None:
             preencode_mp4 = False
         elif not isinstance(preencode_mp4, bool):
             raise ARDiffusionRequestRejectedError(
@@ -1413,15 +1412,19 @@ class Cosmos3NanoSimBimanualPipeline(Cosmos3OmniDiffusersPipeline):
             )
 
         def push_mp4(video: torch.Tensor) -> None:
-            """Count the chunk's frames and feed the MP4 session.
+            """Count the decoded frames, trim the chunk to the requested frames, and feed the MP4 session.
+
+            ``video`` is one decoded chunk with frames on axis 2, in [-1, 1].
 
             The first encoder error is kept and raised after the last chunk, so rank zero leaves the chunk loop
             together with the other tensor-parallel ranks.
             """
             nonlocal mp4_frames, mp4_error
+            start = mp4_frames
             mp4_frames += video.shape[2]
             if mp4_error is not None:
                 return
+            video = video[:, :, : requested_pixel_frames - start]
             try:
                 mp4_session.push(video.mul(0.5).add(0.5).float())
             except Exception as exc:

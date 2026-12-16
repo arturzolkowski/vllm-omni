@@ -706,12 +706,13 @@ its own incremental fragmented-MP4 encoder. Wan also
 rejects it together with `enable_frame_interpolation`, which needs the decoded
 frames the pre-encoded path no longer materializes.
 
-Support is per model: MiniMax-H3, Wan 2.2 (T2V, I2V, and S2V), and
-Cosmos3-Nano-Sim-Bimanual implement it, and other models ignore the flag and
-take the full-decode path. Cosmos3-Nano-Sim-Bimanual applies it only to fresh
-full-video requests with guardrails off. On such a request it transfers and
-encodes each decoded chunk separately and rejects `preencode_batch_frames`,
-also as a deployment default. Its worker encodes with `fps` and
+Support is per model: MiniMax-H3, Wan 2.2 (T2V, I2V, and S2V),
+Cosmos3-Nano-Sim-Bimanual, and Cosmos3-Nano-Sim-Transfer implement it, and
+other models ignore the flag and take the full-decode path.
+Cosmos3-Nano-Sim-Bimanual and Cosmos3-Nano-Sim-Transfer apply it only to fresh
+full-video requests with guardrails off. On such a request they transfer and
+encode each decoded chunk separately and reject `preencode_batch_frames`, also
+as a deployment default. Their worker encodes with `fps` and
 `video_codec_options` from the sampling parameters, so with a stage default
 for either, or with `enable_device_postprocess`, the file can differ from the
 one without the flag.

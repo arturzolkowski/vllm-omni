@@ -12,7 +12,6 @@ import pytest
 import torch
 from pytest_mock import MockerFixture
 from test_rollout import fake_pipeline, request
-from test_transfer_resolution_contract import pipeline as transfer_pipeline
 
 from vllm_omni.diffusion.data import OmniDiffusionConfig
 from vllm_omni.diffusion.diffusion_engine import DiffusionEngine
@@ -20,9 +19,6 @@ from vllm_omni.diffusion.ipc import pack_diffusion_output_shm, unpack_diffusion_
 from vllm_omni.diffusion.models.cosmos3_nano_sim_bimanual.pipeline_cosmos3_nano_sim_bimanual import (
     ARDiffusionRequestRejectedError,
     Cosmos3NanoSimBimanualPipeline,
-)
-from vllm_omni.diffusion.models.cosmos3_nano_sim_bimanual.pipeline_cosmos3_nano_sim_transfer import (
-    _TransferConditioning,
 )
 from vllm_omni.diffusion.models.cosmos3_nano_sim_bimanual.state_cosmos3_nano_sim_bimanual import (
     Cosmos3NanoSimBimanualSessionState,
@@ -194,27 +190,6 @@ def test_request_on_an_existing_session_keeps_the_full_decode_route(mocker: Mock
     result = pipe.forward(sim_request(reset=False, preencode_mp4=True))
     assert result.media.video.tensor.dtype == torch.float32
     pipe._decode_latents.assert_called_once()
-    created.assert_not_called()
-
-
-def test_sim_transfer_keeps_the_full_decode_route(mocker: MockerFixture) -> None:
-    created = mocker.spy(ChunkedVideoMP4Session, "__init__")
-    pipe: Any = transfer_pipeline()
-    doubles = vars(fake_pipeline(prefix=False)[0])
-    vars(pipe).update({name: value for name, value in doubles.items() if name not in ("manifest", "resolution_policy")})
-    pipe.manifest.digest = pipe.manifest.sampler_id = "cpu-fixture"
-    pipe._prepare_conditioning = lambda contract, *, target_frame, **_: _TransferConditioning(
-        contract, torch.zeros(1, 3, target_frame, 30, 52)
-    )
-    params = OmniDiffusionSamplingParams(
-        extra_args={"depth": {"control": {"height": 480, "width": 832}}, "guardrails": False, "preencode_mp4": True},
-        num_frames=5,
-        num_inference_steps=4,
-    )
-    result = pipe.forward(
-        DiffusionRequestBatch(requests=[OmniDiffusionRequest(prompt="test", sampling_params=params, request_id="mp4")])
-    )
-    assert result.media.video.tensor.shape[2] == 5
     created.assert_not_called()
 
 

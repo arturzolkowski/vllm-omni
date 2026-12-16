@@ -48,6 +48,7 @@ seed images, or `initial_latent` are rejected. The control weight,
 | Generation FPS | Source-video payload FPS, then the source video file's container FPS when available, then the request `frame_rate` or `fps`, then the deployment `default_fps` (15). |
 | Geometry | Generation supports only the Cosmos3 480p bucket family. Omit `resolution` or set it to `"480"`. Without `aspect_ratio`, the source video or, if absent, the hint's control clip selects the nearest aspect. Inputs are resized directly to the bucket without center cropping. |
 | Latent | Set `output_type="latent"` to return the pre-VAE latent tensor. |
+| MP4 bytes | With `"preencode_mp4": True` and `"guardrails": False` in `extra_args` and `output_type="np"`, `outputs[0].images[0]` is the encoded file as `bytes`. Its rate is the sampling parameter `fps` (24 when unset), not `frame_rate`. |
 
 The deployment's `default_resolution: [480, 832]` sets the fallback aspect when
 media dimensions are unavailable. Its `max_pixels: 409600` fits every 480p
@@ -178,6 +179,7 @@ the tensors in `outputs[0].images[0]` before comparing decoded videos.
 | Feature | Status on GB200 | Guide |
 | --- | --- | --- |
 | Regional compilation and CUDA graphs | Opt-in, not qualified: set `enforce_eager: false`, `diffusion_compile_granularity: regional`, and `model_config.use_cuda_graphs: true` | [Regional compilation](../../docs/user_guide/diffusion/regional_compilation.md) |
+| Worker MP4 encode | Opt-in, not qualified: set `"preencode_mp4": True` and `"guardrails": False` in `extra_args` | [Output Encoding](../../docs/serving/videos_api.md#output-encoding) |
 | Tensor parallelism | ❓ inherited from Sim-Bimanual, not validated for Transfer | [Tensor parallel](../../docs/user_guide/diffusion/parallelism/tensor_parallel.md) |
 | Sequence, pipeline, data, and VAE-patch parallelism | ❌ rejected at load time | — |
 | Cache-DiT / TeaCache | ❌ disabled for this pipeline | [Cache-DiT](../../docs/user_guide/diffusion/cache_acceleration/cache_dit.md) |
