@@ -87,6 +87,15 @@ With neither override, the checkpoint history policy applies. The manifest's
 with `window_frames: null` and `sink_frames: 0` uses full history and sizes the
 cache for the requested rollout.
 
+With a history window, add `kv_window_buffer: true` under `model_config` in
+stage 0 to reuse one K/V buffer per layer. The buffer holds text, pinned
+and recent frames, and the current chunk. The history policy stays the same.
+
+The option defaults to `false`. Short rollouts can use more GPU memory
+because the buffer reserves the entire window. A larger prompt or canvas
+that exceeds capacity replaces the buffers and triggers graph recapture
+when `use_cuda_graphs` is enabled.
+
 For typed tick video, the diffusion-stage option
 `video_output_transport: {enable_device_postprocess: true}` converts
 `output_type="np"` video to uint8 before GPU-to-host transfer. Full-video

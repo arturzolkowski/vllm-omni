@@ -77,6 +77,7 @@ class Cosmos3NanoSimBimanualJointAttention(Cosmos3CrossAttention):
         null_action_frame_indexes: tuple[int, ...] = (),
         clean_history_window: tuple[int, int | None] | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Use joint K/V views unless a clean frame must skip evicted tokens."""
         if hidden_states.shape[0] != 1:
             raise ValueError(
                 f"Cosmos3-Nano-Sim-Bimanual causal attention supports batch_size=1, got {hidden_states.shape[0]}"
@@ -107,8 +108,6 @@ class Cosmos3NanoSimBimanualJointAttention(Cosmos3CrossAttention):
         )
 
         if dense_joint_kv is not None:
-            # Full-history storage is already text + committed history. Only
-            # current K/V changes; keep the exact dense attention layout/policy.
             joint_k, joint_v = dense_joint_kv
             offset = real_text_kv_len + dense_history_tokens
             end = offset + seq_len
@@ -117,14 +116,28 @@ class Cosmos3NanoSimBimanualJointAttention(Cosmos3CrossAttention):
             joint_k[:, offset:end].copy_(k)
             joint_v[:, offset:end].copy_(v)
             if clean_history_window is not None:
-                outputs = [
-                    self.attn(
-                        q[:, frame * tokens_per_frame : (frame + 1) * tokens_per_frame],
-                        joint_k[:, : offset + (frame + 1) * tokens_per_frame],
-                        joint_v[:, : offset + (frame + 1) * tokens_per_frame],
-                    )
-                    for frame in range(num_frames)
-                ]
+                sink_frames, window_frames = clean_history_window
+                sink_tokens = sink_frames * tokens_per_frame
+                tail_tokens = window_frames * tokens_per_frame if window_frames is not None else None
+                outputs = []
+                for frame in range(num_frames):
+                    start, stop = frame * tokens_per_frame, (frame + 1) * tokens_per_frame
+                    if tail_tokens is None or dense_history_tokens + start <= sink_tokens + tail_tokens:
+                        frame_k, frame_v = joint_k[:, : offset + stop], joint_v[:, : offset + stop]
+                    else:
+                        frame_k, frame_v = (
+                            _dense_clean_kv(
+                                joint[:, :real_text_kv_len],
+                                joint[:, real_text_kv_len:offset],
+                                joint[:, offset:end],
+                                start,
+                                stop,
+                                sink_tokens,
+                                tail_tokens,
+                            )
+                            for joint in (joint_k, joint_v)
+                        )
+                    outputs.append(self.attn(q[:, start:stop], frame_k, frame_v))
                 output = torch.cat(outputs, dim=1)
             else:
                 output = self.attn(q, joint_k[:, :end], joint_v[:, :end])

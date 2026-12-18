@@ -80,6 +80,8 @@ from vllm_omni.inputs.data import OmniDiffusionSamplingParams
 
 logger = init_logger(__name__)
 
+_KV_WINDOW_TEXT_ROOM_STEP = 256
+
 
 def _first_not_none(*values: Any) -> Any:
     """Return the first explicitly supplied value, preserving falsey inputs."""
@@ -217,6 +219,7 @@ class Cosmos3NanoSimBimanualPipeline(Cosmos3OmniDiffusersPipeline):
     _SESSION_CAPACITY = 1
     clean_commit_mode: str = "batched"
     overlap_vae_decode: bool = True
+    kv_window_buffer: bool = False
     _decode_queue: CausalDecodeQueue | None = None
     _request_session_id: str | None = None
     _vae_decode_stream: torch.cuda.Stream | None = None
@@ -235,6 +238,9 @@ class Cosmos3NanoSimBimanualPipeline(Cosmos3OmniDiffusersPipeline):
         self.manifest = Cosmos3NanoSimBimanualManifest.from_od_config(od_config)
         self.clean_commit_mode = deploy_option(od_config, "clean_commit_mode", "batched")
         self.overlap_vae_decode = bool(deploy_option(od_config, "overlap_vae_decode", True))
+        self.kv_window_buffer = deploy_option(od_config, "kv_window_buffer", False)
+        if not isinstance(self.kv_window_buffer, bool):
+            raise ValueError("kv_window_buffer must be a boolean")
         if self.clean_commit_mode not in {"framewise", "batched"}:
             raise ValueError("clean_commit_mode must be 'framewise' or 'batched'")
         self.resolution_policy = self._build_resolution_policy(od_config, self.manifest)
@@ -579,22 +585,32 @@ class Cosmos3NanoSimBimanualPipeline(Cosmos3OmniDiffusersPipeline):
         )
 
     def _prepare_dense_attention(self, state, text_kv, real_text_kv_len, geometry, target_frame):
+        """Reserve joint storage for the full rollout or one history window plus a chunk."""
         state.dense_attention = None
-        if self.manifest.window_frames is not None:
+        window_frames = self.manifest.window_frames
+        if window_frames is not None and not self.kv_window_buffer:
             return
         # The Sim pipeline admits one dense session. Keep the backing storage
         # across requests, while activation resets its conditioning/history.
         if self._SESSION_CAPACITY != 1:
             return
-        capacity = real_text_kv_len + target_frame * geometry.tokens_per_frame(
-            self.manifest.conditioning_tokens_per_frame
-        )
+        tokens_per_frame = geometry.tokens_per_frame(self.manifest.conditioning_tokens_per_frame)
+        capacity = real_text_kv_len + target_frame * tokens_per_frame
+        window_tokens = None
+        if window_frames is not None:
+            sink_frames = self.manifest.sink_frames
+            text_room = -(-real_text_kv_len // _KV_WINDOW_TEXT_ROOM_STEP) * _KV_WINDOW_TEXT_ROOM_STEP
+            capacity = text_room + (sink_frames + window_frames + self.manifest.chunk_size) * tokens_per_frame
+            window_tokens = (sink_frames * tokens_per_frame, window_frames * tokens_per_frame)
         cache = getattr(self, "_dense_attention_cache", None)
-        if cache is None:
+        if cache is None or not cache.fits(text_kv, capacity):
+            if cache is not None:
+                self.release_captured_graphs()
             cache = CosmosSimDenseAttentionCache()
-        elif not cache.fits(text_kv, capacity):
-            self.release_captured_graphs()
+            if window_tokens is not None:
+                logger.info("Sim-Bimanual K/V window buffer: %d tokens per layer", capacity)
         cache.activate(state, text_kv, real_text_kv_len, capacity, state.dense_kv_by_branch.get(self._MAIN_BRANCH))
+        cache.window_tokens = window_tokens
         self._dense_attention_cache = cache
         state.dense_attention = cache
 

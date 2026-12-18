@@ -101,7 +101,7 @@ def test_joint_buffer_reuse_growth_and_session_reset(monkeypatch):
         cache.commit(20)
 
 
-def compare_joint_buffer(device, dtype):
+def compare_joint_buffer(device, dtype, window):
     class Owner:
         pass
 
@@ -113,16 +113,26 @@ def compare_joint_buffer(device, dtype):
         for _ in net
     ]
     cache.activate(owner, text, 5, 5 + 8 * BLOCK)
+    if window is not None:
+        cache.window_tokens = (0, window * BLOCK)
     old_history = new_history = None
     start = 0
     for frames in (1, 2, 4, 1):
         latent = torch.randn(1, frames * BLOCK, WIDTH, device=device, dtype=dtype)
         for commit in (False, True):
             before, old_history = run_forward(
-                net, latent, text, start, dense=old_history, window=10, commit=commit, batched=commit
+                net, latent, text, start, dense=old_history, window=window, commit=commit, batched=commit
             )
             after, new_history = run_forward(
-                net, latent, text, start, dense=new_history, window=10, commit=commit, batched=commit, dense_cache=cache
+                net,
+                latent,
+                text,
+                start,
+                dense=new_history,
+                window=window,
+                commit=commit,
+                batched=commit,
+                dense_cache=cache,
             )
             assert torch.equal(before, after)
             if commit:
@@ -132,8 +142,9 @@ def compare_joint_buffer(device, dtype):
 
 
 @pytest.mark.cpu
-def test_joint_buffer_preserves_attention_and_history_cpu():
-    compare_joint_buffer(torch.device("cpu"), torch.float32)
+@pytest.mark.parametrize("window", [None, 3, 10])
+def test_joint_buffer_preserves_attention_and_history_cpu(window):
+    compare_joint_buffer(torch.device("cpu"), torch.float32, window)
 
 
 @pytest.mark.cpu
@@ -153,8 +164,9 @@ def test_rope_staging_reuses_addresses_and_refreshes_values():
 
 @hardware_test(res={"cuda": "L4", "rocm": "MI325"})
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
-def test_joint_buffer_preserves_attention_and_history_gpu():
-    compare_joint_buffer(torch.device("cuda"), torch.bfloat16)
+@pytest.mark.parametrize("window", [None, 3, 10])
+def test_joint_buffer_preserves_attention_and_history_gpu(window):
+    compare_joint_buffer(torch.device("cuda"), torch.bfloat16, window)
 
 
 @pytest.mark.cpu
@@ -173,6 +185,7 @@ def test_pipeline_activates_joint_buffer_only_for_full_history(window):
         manifest=SimpleNamespace(window_frames=window, conditioning_tokens_per_frame=4),
         _SESSION_CAPACITY=1,
         _MAIN_BRANCH="main",
+        kv_window_buffer=False,
     )
     state = Cosmos3NanoSimBimanualSessionState("test")
     text = [(torch.ones(1, 3, 2, 8), torch.ones(1, 3, 2, 8))]
