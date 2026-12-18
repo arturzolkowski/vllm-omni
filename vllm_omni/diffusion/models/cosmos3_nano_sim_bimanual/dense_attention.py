@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM-Omni project
-"""Stable joint-attention storage for Sim's full-history dense execution."""
+"""Stable joint-attention storage for Sim's dense execution, with full history or a history window."""
 
 import weakref
 
@@ -12,11 +12,10 @@ class CosmosSimDenseAttentionCache:
 
     Sim admits one dense session at a time. Buffers survive session reset so
     regional CUDA graphs can reuse their addresses; the next activation writes
-    new conditioning and resets the visible history. Capacity follows the
-    requested rollout, not the deployment's maximum history horizon.
+    new conditioning and resets the visible history.
 
-    Sliding history uses the ordinary dense path. This cache never evicts or
-    changes attention order: every view is exactly text + history + current.
+    With a window, keep the sink tokens and the most recent tokens after
+    each commit. Full history keeps every token.
     """
 
     def __init__(self):
@@ -27,6 +26,7 @@ class CosmosSimDenseAttentionCache:
         self._text_source = None
         self._rope_buffers = {}
         self._rope_geometry = None
+        self.window_tokens: tuple[int, int] | None = None
 
     def stage_rope(self, cos, sin, geometry):
         """Copy changing positions once, rather than into every regional graph.
@@ -95,9 +95,28 @@ class CosmosSimDenseAttentionCache:
         self._text_source = weakref.ref(text_kv[0][0])
 
     def commit(self, tokens: int):
-        """Publish current K/V already written by every layer, without copies."""
+        """Commit the current K/V and return views of the retained history."""
         end = self.text_length + self.history_length + tokens
         if tokens <= 0 or not self.kv or end > self.kv[0][0].shape[1]:
             raise ValueError("Dense joint-attention commit exceeds its reserved capacity")
         self.history_length += tokens
+        if self.window_tokens is not None:
+            self._slide(end)
+        return self.history_views()
+
+    def history_views(self):
+        """Return views of the committed tokens in the active storage."""
+        end = self.text_length + self.history_length
         return [(k[:, self.text_length : end], v[:, self.text_length : end]) for k, v in self.kv]
+
+    @torch.no_grad()
+    def _slide(self, end: int) -> None:
+        """Clone the recent tokens before moving them into the overlapping region after the sink."""
+        sink, tail = self.window_tokens
+        if self.history_length <= sink + tail:
+            return
+        start = self.text_length + sink
+        for pair in self.kv:
+            for buffer in pair:
+                buffer[:, start : start + tail].copy_(buffer[:, end - tail : end].clone())
+        self.history_length = sink + tail

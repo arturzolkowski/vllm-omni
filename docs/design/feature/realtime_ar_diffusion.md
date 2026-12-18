@@ -20,6 +20,11 @@ through step execution, where one request covers the whole rollout (see the
 See the [KV backend and compute-member contract](ar_diffusion_kv_backends.md)
 for the storage-independent interfaces beneath the existing Session layer.
 
+For Cosmos3 Nano Sim-Bimanual with dense attention, the optional
+`kv_window_buffer` reuses per-layer storage across requests. See the
+[Sim-Bimanual recipe](https://github.com/vllm-project/vllm-omni/blob/main/recipes/cosmos3/Cosmos3-Nano-Sim-Bimanual.md)
+for the window settings and memory tradeoff.
+
 ## Hy-Nomas archived history selection
 
 Hy-Nomas keeps history selection in its model adapter. In addition to `full`
